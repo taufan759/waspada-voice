@@ -12,7 +12,7 @@ import { warmCameras } from './sources/cctv.js';
 
 const env = process.env;
 const PORT = +env.PORT || 8080;
-const PUBLIC_URL = (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || (env.SPACE_HOST && `https://${env.SPACE_HOST}`) || `http://localhost:${PORT}`).replace(/\/$/, '');
+const PUBLIC_URL = (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || (env.VERCEL_PROJECT_PRODUCTION_URL && `https://${env.VERCEL_PROJECT_PRODUCTION_URL}`) || `http://localhost:${PORT}`).replace(/\/$/, '');
 const MAX_CALLS = +env.MAX_CALLS || 4;
 const PROD = env.NODE_ENV === 'production';
 if (PROD && !env.TWILIO_AUTH_TOKEN) throw new Error('TWILIO_AUTH_TOKEN is required in production (webhook signature check)');
@@ -22,9 +22,20 @@ const VOICES = {
   'id-ID': { voice: env.VOICE_ID || 'id-ID-Chirp3-HD-Charon' },
 };
 
-const tickets = new Map(); // one-time WebSocket tickets issued by /voice
+// shortcut: call count and rate limits live in each instance's memory; on Vercel that is per instance, not global.
 const active = new Set();
-const hits = new Map(); // rate limit buckets
+const hits = new Map();
+
+// The relay URL carries a signed ticket (language + expiry), so any instance can check it without shared state.
+const TICKET_KEY = env.TWILIO_AUTH_TOKEN || crypto.randomBytes(32).toString('hex');
+const sign = text => crypto.createHmac('sha256', TICKET_KEY).update(text).digest('hex').slice(0, 32);
+export const makeTicket = (lang, now = Date.now()) => `${lang}.${now + 60_000}.${sign(`${lang}.${now + 60_000}`)}`;
+export function checkTicket(ticket, now = Date.now()) {
+  const [lang, exp, mac] = String(ticket).split('.');
+  const want = sign(`${lang}.${exp}`);
+  const ok = VOICES[lang] && +exp > now && mac?.length === want.length && crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(want));
+  return ok ? lang : null;
+}
 
 function limited(key, max, windowMs) {
   const now = Date.now();
@@ -36,7 +47,6 @@ function limited(key, max, windowMs) {
 setInterval(() => {
   const now = Date.now();
   for (const [k, list] of hits) if (list.every(t => now - t > 3_600_000)) hits.delete(k);
-  for (const [k, t] of tickets) if (now - t.at > 60_000) tickets.delete(k);
 }, 60_000).unref();
 
 const HEADERS = {
@@ -109,9 +119,7 @@ async function route(req, res) {
     const from = params.From ?? '';
     const lang = params.lang === 'id-ID' || params.lang === 'en-US' ? params.lang : from.startsWith('+62') ? 'id-ID' : 'en-US';
     if (active.size >= MAX_CALLS || limited(`call:${from}`, 12, 3_600_000)) return send(res, 200, busyTwiml(lang), 'text/xml');
-    const ticket = crypto.randomBytes(16).toString('hex');
-    tickets.set(ticket, { lang, at: Date.now() });
-    return send(res, 200, voiceTwiml({ lang, ticket }), 'text/xml');
+    return send(res, 200, voiceTwiml({ lang, ticket: makeTicket(lang) }), 'text/xml');
   }
 
   if (req.method === 'POST' && p === '/voice/done') {
@@ -135,11 +143,11 @@ async function route(req, res) {
     return send(res, 200, { token: token.toJwt() });
   }
 
-  if (req.method === 'GET' && p === '/api/reports') return send(res, 200, { phone: env.PHONE_NUMBER ?? null, reports: publicReports() });
+  if (req.method === 'GET' && p === '/api/reports') return send(res, 200, { phone: env.PHONE_NUMBER ?? null, reports: await publicReports() });
 
   const frame = p.match(/^\/frames\/([a-f0-9]{12})\.jpg$/);
   if (req.method === 'GET' && frame) {
-    const jpeg = readFrame(frame[1]);
+    const jpeg = await readFrame(frame[1]);
     return jpeg ? send(res, 200, jpeg, 'image/jpeg') : send(res, 404, { error: 'not found' });
   }
 
@@ -149,9 +157,9 @@ async function route(req, res) {
     if (!env.BRIDGE_TOKEN || auth.length !== want.length || !crypto.timingSafeEqual(Buffer.from(auth), Buffer.from(want))) {
       return send(res, 401, { error: 'unauthorized' });
     }
-    if (req.method === 'GET' && p === '/api/bridge/pending') return send(res, 200, { reports: pendingReports() });
+    if (req.method === 'GET' && p === '/api/bridge/pending') return send(res, 200, { reports: await pendingReports() });
     const ack = p.match(/^\/api\/bridge\/ack\/([A-Z0-9-]+)$/);
-    if (req.method === 'POST' && ack) return send(res, markDelivered(ack[1]) ? 200 : 404, { id: ack[1] });
+    if (req.method === 'POST' && ack) return send(res, (await markDelivered(ack[1])) ? 200 : 404, { id: ack[1] });
   }
 
   send(res, 404, { error: 'not found' });
@@ -167,17 +175,19 @@ const server = http.createServer((req, res) => {
 const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url, PUBLIC_URL);
-  const ticket = tickets.get(url.searchParams.get('t'));
-  if (url.pathname !== '/relay' || !ticket) return socket.destroy();
-  tickets.delete(url.searchParams.get('t'));
+  const lang = checkTicket(url.searchParams.get('t'));
+  if (url.pathname !== '/relay' || !lang) return socket.destroy();
   wss.handleUpgrade(req, socket, head, ws => {
-    const call = new CallSession(ws, { lang: ticket.lang, maxSeconds: +env.MAX_CALL_SECONDS || 420 });
+    // Vercel closes a function at 300 s, so calls there end a little before that.
+    const call = new CallSession(ws, { lang, maxSeconds: +env.MAX_CALL_SECONDS || (env.VERCEL ? 280 : 420) });
     active.add(call);
     ws.on('close', () => active.delete(call));
   });
 });
 
-server.listen(PORT, () => {
+export default server; // Vercel serves this; elsewhere it listens itself
+
+if (!env.VERCEL) server.listen(PORT, () => {
   console.log(`Waspada listening on ${PORT} (${PUBLIC_URL})`);
   warmBmkg();
   warmCameras();

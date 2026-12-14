@@ -43,7 +43,7 @@ async function cameraLook(point, place) {
     return {
       camera: `${cam.name} (${cam.city})`,
       distance_km: cam.km != null ? +cam.km.toFixed(1) : null,
-      frameId: saveFrame(jpeg),
+      frameId: await saveFrame(jpeg),
       takenAt: new Date().toISOString(),
       observation: seen || 'frame captured, description unavailable',
     };
@@ -71,9 +71,9 @@ async function checkConditions(ctx, { place }) {
   return { located: point.name, cctv: cctvForModel, bmkg_warnings: bmkg, rain };
 }
 
-function submitReport(ctx, args) {
+async function submitReport(ctx, args) {
   const check = ctx.lastCheck ?? {};
-  const report = addReport({
+  const report = await addReport({
     category: args.category,
     severity: args.severity,
     place: args.place,

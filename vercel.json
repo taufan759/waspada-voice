@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "fluid": true,
+  "functions": {
+    "src/server.js": {
+      "maxDuration": 300,
+      "includeFiles": "{public/**,node_modules/ffmpeg-static/ffmpeg}"
+    }
+  }
+}

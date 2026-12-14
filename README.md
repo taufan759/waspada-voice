@@ -24,7 +24,7 @@ flowchart LR
   twilio -- "POST /voice (signed)" --> server
   server -- "TwiML: Connect + ConversationRelay" --> twilio
   twilio <-- "WebSocket /relay: prompt, interrupt, dtmf / text tokens, language, end" --> server
-  subgraph server [Waspada server, Node.js on Render]
+  subgraph server [Waspada server, Node.js on Vercel]
     session[CallSession: streaming turns, barge-in, tool loop]
     tools[Tools: check_conditions, submit_report, set_language, end_call]
     store[(Reports + CCTV frames)]
@@ -75,7 +75,7 @@ node --env-file=.env src/server.js
 
 Point the phone number's "A call comes in" webhook to `POST https://<your-host>/voice`. For browser calls, create a TwiML App with the same Voice URL, an API key, and set `TWIML_APP_SID`, `TWILIO_API_KEY`, `TWILIO_API_SECRET`.
 
-Docker: `docker build -t waspada . && docker run --env-file .env -p 8080:8080 waspada`. The repo deploys to Render as a Docker web service; set the variables from `.env.example` in the dashboard.
+It runs on Vercel as one Node function with Fluid compute, which keeps the Conversation Relay WebSocket open for the length of a call (`vercel.json`; Hobby caps a function at 300 s, so calls end at 280 s). Reports and CCTV frames live in Upstash Redis, which the Vercel marketplace integration sets up through `KV_REST_API_URL` and `KV_REST_API_TOKEN`. Without those variables the store falls back to memory, which is fine for local runs. Docker also works: `docker build -t waspada . && docker run --env-file .env -p 8080:8080 waspada`.
 
 WhatsApp forwarding runs next to the Hermes agent:
 

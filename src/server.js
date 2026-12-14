@@ -225,12 +225,12 @@ async function diagnose() {
     const ids = ((await r.json()).data ?? []).map(m => m.id.replace(/^models\//, ''));
     return { status: r.status, hasModel: ids.includes(env.LLM_MODEL), flash: ids.filter(id => id.includes('flash') && !id.includes('image') && !id.includes('tts')) };
   });
-  const cams = {};
-  let first;
-  for (const [name, load] of Object.entries(cameraSources)) {
-    cams[name] = await timed(async () => { const list = await load(); first ??= list[0]; return { count: list.length }; });
-  }
+  const cams = Object.fromEntries(await Promise.all(Object.entries(cameraSources).map(async ([name, load]) => [name, await timed(async () => {
+    const list = await load();
+    const t = Date.now();
+    const bytes = (await grabFrame(list[0].url))?.length ?? 0;
+    return { count: list.length, camera: list[0].name, grabBytes: bytes, grabMs: Date.now() - t };
+  })])));
   const ffmpeg = { path: ffmpegPath, exists: !!ffmpegPath && fs.existsSync(ffmpegPath) };
-  const grab = first ? await timed(async () => ({ camera: first.name, bytes: (await grabFrame(first.url))?.length ?? 0 })) : null;
-  return { models, cams, ffmpeg, grab };
+  return { models, cams, ffmpeg };
 }

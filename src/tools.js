@@ -36,9 +36,10 @@ const VISION_PROMPT = 'This is a live frame from a public traffic CCTV camera in
 
 async function cameraLook(point, place) {
   const ranked = rankCameras(await allCameras(), point, place).slice(0, 3);
-  for (const cam of ranked) {
-    const jpeg = await grabFrame(cam.url);
-    if (!jpeg) continue;
+  // Grab the three best cameras at once and use whichever answers first; some city streams take 8-10 s.
+  const hit = await Promise.any(ranked.map(cam => grabFrame(cam.url).then(jpeg => jpeg ? { cam, jpeg } : Promise.reject()))).catch(() => null);
+  if (hit) {
+    const { cam, jpeg } = hit;
     const seen = await describeImage(jpeg, VISION_PROMPT).catch(() => '');
     return {
       camera: `${cam.name} (${cam.city})`,
@@ -62,7 +63,7 @@ async function checkConditions(ctx, { place }) {
     return cctv.camera ? { place, cctv } : { error: 'place not found; ask for a nearby landmark or the city' };
   }
   const [cctv, bmkg, rain] = await Promise.all([
-    settle(cameraLook(point, place), 14_000),
+    settle(cameraLook(point, place), 15_000),
     settle(warningsNear(point), 6000),
     settle(rainNow(point), 6000),
   ]);

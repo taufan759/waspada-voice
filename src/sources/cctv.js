@@ -51,10 +51,10 @@ export function rankCameras(cameras, point, query = '', maxKm = 4, cityKm = 25) 
     .sort((a, b) => b.nameHits - a.nameHits || (a.km ?? 99) - (b.km ?? 99));
 }
 
-export function grabFrame(url, timeoutMs = 9000) {
+export function grabFrame(url, timeoutMs = 11_000) {
   return new Promise(resolve => {
     const ff = spawn(ffmpegPath || 'ffmpeg', [
-      '-loglevel', 'error', '-user_agent', 'Mozilla/5.0', '-rw_timeout', '6000000', '-i', url,
+      '-loglevel', 'error', '-user_agent', 'Mozilla/5.0', '-rw_timeout', '8000000', '-i', url,
       '-frames:v', '1', '-vf', 'scale=640:-2', '-q:v', '5', '-f', 'image2', 'pipe:1',
     ]);
     const chunks = [];

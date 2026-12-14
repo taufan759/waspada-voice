@@ -223,7 +223,7 @@ async function diagnose() {
   const models = await timed(async () => {
     const r = await fetch(`${base}/models`, { headers: { Authorization: `Bearer ${env.LLM_API_KEY}` }, signal: AbortSignal.timeout(8000) });
     const ids = ((await r.json()).data ?? []).map(m => m.id.replace(/^models\//, ''));
-    return { status: r.status, hasModel: ids.includes(env.LLM_MODEL), flash: ids.filter(id => id.includes('flash')).slice(0, 12) };
+    return { status: r.status, hasModel: ids.includes(env.LLM_MODEL), flash: ids.filter(id => id.includes('flash') && !id.includes('image') && !id.includes('tts')) };
   });
   const cams = {};
   let first;
@@ -232,7 +232,7 @@ async function diagnose() {
   }
   const ffmpeg = { path: ffmpegPath, exists: !!ffmpegPath && fs.existsSync(ffmpegPath) };
   const grab = first ? await timed(async () => ({ camera: first.name, bytes: (await grabFrame(first.url))?.length ?? 0 })) : null;
-  const candidates = [env.LLM_MODEL, 'gemini-3-flash-preview', 'gemini-3.1-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-latest'];
+  const candidates = [env.LLM_MODEL, 'gemini-3-flash-preview', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.5-flash'];
   const chat = Object.fromEntries(await Promise.all(candidates.map(async model => [model, await timed(async () => {
     const r = await fetch(`${base}/chat/completions`, {
       method: 'POST', signal: AbortSignal.timeout(20000),

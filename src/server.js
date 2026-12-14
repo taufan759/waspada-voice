@@ -12,7 +12,7 @@ import { warmCameras } from './sources/cctv.js';
 
 const env = process.env;
 const PORT = +env.PORT || 8080;
-const PUBLIC_URL = (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
+const PUBLIC_URL = (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || (env.SPACE_HOST && `https://${env.SPACE_HOST}`) || `http://localhost:${PORT}`).replace(/\/$/, '');
 const MAX_CALLS = +env.MAX_CALLS || 4;
 const PROD = env.NODE_ENV === 'production';
 if (PROD && !env.TWILIO_AUTH_TOKEN) throw new Error('TWILIO_AUTH_TOKEN is required in production (webhook signature check)');

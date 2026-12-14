@@ -9,7 +9,8 @@ import { runTool } from './tools.js';
 import { GREETING } from './prompt.js';
 import { publicReports, pendingReports, markDelivered, readFrame } from './reports.js';
 import { warmBmkg } from './sources/bmkg.js';
-import { warmCameras } from './sources/cctv.js';
+import { warmCameras, sources as cameraSources, grabFrame } from './sources/cctv.js';
+import ffmpegPath from 'ffmpeg-static';
 
 const env = process.env;
 const PORT = +env.PORT || 8080;
@@ -162,7 +163,7 @@ async function route(req, res) {
     if (req.method === 'GET' && p === '/api/bridge/selftest') {
       const started = Date.now();
       const check = await runTool({}, 'check_conditions', { place: url.searchParams.get('place') || 'Jalan Asia Afrika, Bandung' });
-      return send(res, 200, { llm: await checkModel(), check, checkMs: Date.now() - started });
+      return send(res, 200, { llm: await checkModel(), check, checkMs: Date.now() - started, diag: await diagnose() });
     }
     if (req.method === 'GET' && p === '/api/bridge/pending') return send(res, 200, { reports: await pendingReports() });
     const ack = p.match(/^\/api\/bridge\/ack\/([A-Z0-9-]+)$/);
@@ -213,4 +214,23 @@ async function checkModel() {
   } catch (err) {
     return { model: env.LLM_MODEL, ok: false, error: err.message.slice(0, 300) };
   }
+}
+
+// Step-by-step timings for the self-test: model list, each camera portal, ffmpeg, one frame grab.
+async function diagnose() {
+  const timed = async (fn) => { const t = Date.now(); try { return { ok: true, ms: Date.now() - t, ...(await fn()), ms: Date.now() - t }; } catch (e) { return { ok: false, ms: Date.now() - t, error: e.message.slice(0, 200) }; } };
+  const base = (env.LLM_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/$/, '');
+  const models = await timed(async () => {
+    const r = await fetch(`${base}/models`, { headers: { Authorization: `Bearer ${env.LLM_API_KEY}` }, signal: AbortSignal.timeout(8000) });
+    const ids = ((await r.json()).data ?? []).map(m => m.id.replace(/^models\//, ''));
+    return { status: r.status, hasModel: ids.includes(env.LLM_MODEL), flash: ids.filter(id => id.includes('flash')).slice(0, 12) };
+  });
+  const cams = {};
+  let first;
+  for (const [name, load] of Object.entries(cameraSources)) {
+    cams[name] = await timed(async () => { const list = await load(); first ??= list[0]; return { count: list.length }; });
+  }
+  const ffmpeg = { path: ffmpegPath, exists: !!ffmpegPath && fs.existsSync(ffmpegPath) };
+  const grab = first ? await timed(async () => ({ camera: first.name, bytes: (await grabFrame(first.url))?.length ?? 0 })) : null;
+  return { models, cams, ffmpeg, grab };
 }

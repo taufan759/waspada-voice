@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import ffmpegPath from 'ffmpeg-static';
 import { get, cached, distanceKm } from '../http.js';
 
-const sources = {
+export const sources = {
   bandung: cached(30 * 60_000, async () => {
     const data = await get('https://pelindung.bandung.go.id:8443/api/cek', {
       as: 'json', headers: { Referer: 'https://pelindung.bandung.go.id/' },

@@ -5,6 +5,7 @@ import { WebSocketServer } from 'ws';
 import twilio from 'twilio';
 import { CallSession } from './call.js';
 import { streamChat } from './llm.js';
+import { runTool } from './tools.js';
 import { GREETING } from './prompt.js';
 import { publicReports, pendingReports, markDelivered, readFrame } from './reports.js';
 import { warmBmkg } from './sources/bmkg.js';
@@ -157,6 +158,12 @@ async function route(req, res) {
     if (!env.BRIDGE_TOKEN || auth.length !== want.length || !crypto.timingSafeEqual(Buffer.from(auth), Buffer.from(want))) {
       return send(res, 401, { error: 'unauthorized' });
     }
+    // Live check from the deployed server: model answer time plus a real conditions lookup.
+    if (req.method === 'GET' && p === '/api/bridge/selftest') {
+      const started = Date.now();
+      const check = await runTool({}, 'check_conditions', { place: url.searchParams.get('place') || 'Jalan Asia Afrika, Bandung' });
+      return send(res, 200, { llm: await checkModel(), check, checkMs: Date.now() - started });
+    }
     if (req.method === 'GET' && p === '/api/bridge/pending') return send(res, 200, { reports: await pendingReports() });
     const ack = p.match(/^\/api\/bridge\/ack\/([A-Z0-9-]+)$/);
     if (req.method === 'POST' && ack) return send(res, (await markDelivered(ack[1])) ? 200 : 404, { id: ack[1] });
@@ -191,19 +198,19 @@ if (!env.VERCEL) server.listen(PORT, () => {
   console.log(`Waspada listening on ${PORT} (${PUBLIC_URL})`);
   warmBmkg();
   warmCameras();
-  checkModel();
+  checkModel().then(r => console.log('LLM check', r));
 });
 
-// Logs once at boot whether the configured model answers, and how fast, so a bad key or model id shows in the logs.
+// Whether the configured model answers, and how fast, so a bad key or model id shows up early.
 async function checkModel() {
   const started = Date.now();
   try {
-    let first = 0;
+    let text = '', first = 0;
     for await (const ev of streamChat({ messages: [{ role: 'user', content: 'Say OK.' }] })) {
-      if (ev.type === 'text' && !first) first = Date.now() - started;
+      if (ev.type === 'text') { text += ev.text; first ||= Date.now() - started; }
     }
-    console.log(`LLM ${env.LLM_MODEL} ok, first token ${first} ms`);
+    return { model: env.LLM_MODEL, ok: true, firstTokenMs: first, totalMs: Date.now() - started, text: text.slice(0, 40) };
   } catch (err) {
-    console.error(`LLM ${env.LLM_MODEL} check failed: ${err.message}`);
+    return { model: env.LLM_MODEL, ok: false, error: err.message.slice(0, 300) };
   }
 }

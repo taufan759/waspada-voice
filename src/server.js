@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import twilio from 'twilio';
 import { CallSession } from './call.js';
+import { streamChat } from './llm.js';
 import { GREETING } from './prompt.js';
 import { publicReports, pendingReports, markDelivered, readFrame } from './reports.js';
 import { warmBmkg } from './sources/bmkg.js';
@@ -11,7 +12,7 @@ import { warmCameras } from './sources/cctv.js';
 
 const env = process.env;
 const PORT = +env.PORT || 8080;
-const PUBLIC_URL = (env.PUBLIC_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
+const PUBLIC_URL = (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
 const MAX_CALLS = +env.MAX_CALLS || 4;
 const PROD = env.NODE_ENV === 'production';
 if (PROD && !env.TWILIO_AUTH_TOKEN) throw new Error('TWILIO_AUTH_TOKEN is required in production (webhook signature check)');
@@ -180,4 +181,19 @@ server.listen(PORT, () => {
   console.log(`Waspada listening on ${PORT} (${PUBLIC_URL})`);
   warmBmkg();
   warmCameras();
+  checkModel();
 });
+
+// Logs once at boot whether the configured model answers, and how fast, so a bad key or model id shows in the logs.
+async function checkModel() {
+  const started = Date.now();
+  try {
+    let first = 0;
+    for await (const ev of streamChat({ messages: [{ role: 'user', content: 'Say OK.' }] })) {
+      if (ev.type === 'text' && !first) first = Date.now() - started;
+    }
+    console.log(`LLM ${env.LLM_MODEL} ok, first token ${first} ms`);
+  } catch (err) {
+    console.error(`LLM ${env.LLM_MODEL} check failed: ${err.message}`);
+  }
+}

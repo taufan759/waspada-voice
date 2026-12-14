@@ -1,0 +1,21 @@
+{
+  "name": "waspada-voice",
+  "version": "1.0.0",
+  "description": "Bilingual (English/Indonesian) voice hotline for flood and road reports, built on Twilio Conversation Relay",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/",
+    "bridge": "node bridge/whatsapp-bridge.mjs"
+  },
+  "author": "Muhammad Taufan Akbar",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "twilio": "^6.4.0",
+    "ws": "^8.23.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

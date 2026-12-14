@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waspada: flood and road hotline for Indonesia</title>
+<meta name="description" content="Call to report floods, traffic jams and damaged roads in Indonesia. A bilingual voice agent checks public CCTV and BMKG warnings, then forwards a structured report.">
+<style>
+  :root { --ink:#0f1c2e; --muted:#53627a; --line:#dbe3ee; --bg:#f5f8fc; --card:#fff; --brand:#0b5fff; --warn:#b54708; --warn-bg:#fff4e5; --high:#b42318; --high-bg:#fee4e2; --ok:#067647; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg); }
+  a { color:var(--brand); }
+  header { background:var(--ink); color:#fff; padding:28px 20px 32px; }
+  .wrap { max-width:960px; margin:0 auto; }
+  h1 { margin:0 0 6px; font-size:28px; letter-spacing:-.01em; }
+  header p { margin:0; color:#c9d4e5; max-width:640px; }
+  .call { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-top:20px; }
+  .number { font-size:24px; font-weight:700; color:#fff; text-decoration:none; padding:10px 16px; border:2px solid #fff; border-radius:10px; font-variant-numeric:tabular-nums; }
+  button { font:inherit; font-weight:600; border:0; border-radius:10px; padding:12px 16px; cursor:pointer; background:#fff; color:var(--ink); min-height:44px; }
+  button.hang { background:var(--high); color:#fff; }
+  button:focus-visible, a:focus-visible { outline:3px solid #7cb2ff; outline-offset:2px; }
+  button[disabled] { opacity:.6; cursor:not-allowed; }
+  #status { color:#c9d4e5; min-height:1.5em; margin:10px 0 0; }
+  main { padding:24px 20px 48px; }
+  h2 { font-size:20px; margin:0 0 12px; }
+  .grid { display:grid; gap:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; display:grid; grid-template-columns:1fr; gap:12px; }
+  @media (min-width:720px) { .card.has-img { grid-template-columns:260px 1fr; } }
+  .card img { width:100%; border-radius:10px; aspect-ratio:16/9; object-fit:cover; background:#e8edf4; }
+  .meta { display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:14px; color:var(--muted); }
+  .badge { font-size:13px; font-weight:600; padding:2px 8px; border-radius:999px; background:#e8efff; color:var(--brand); }
+  .badge.high { background:var(--high-bg); color:var(--high); }
+  .badge.medium { background:var(--warn-bg); color:var(--warn); }
+  .place { font-weight:700; font-size:17px; margin:4px 0 2px; }
+  .id { color:var(--muted); font-size:14px; }
+  .small { font-size:14px; color:var(--muted); margin:4px 0 0; }
+  .bmkg { font-size:14px; background:var(--warn-bg); color:var(--warn); border-radius:8px; padding:6px 10px; margin-top:8px; }
+  .empty { color:var(--muted); background:var(--card); border:1px dashed var(--line); border-radius:14px; padding:24px; text-align:center; }
+  .how { margin-top:32px; display:grid; gap:12px; }
+  @media (min-width:720px) { .how { grid-template-columns:repeat(3,1fr); } }
+  .how div { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; font-size:15px; }
+  .how b { display:block; margin-bottom:4px; }
+  footer { color:var(--muted); font-size:14px; margin-top:28px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>Waspada</h1>
+    <p>A phone hotline for floods, traffic jams and damaged roads in Indonesia. Speak English or Bahasa Indonesia. The agent checks the nearest public CCTV and BMKG weather warnings while you talk, then forwards a report with the camera picture to responders.</p>
+    <div class="call">
+      <a class="number" id="phone" href="#" hidden></a>
+      <button id="call-en" type="button">Call from browser (English)</button>
+      <button id="call-id" type="button" lang="id">Telepon dari browser (Bahasa Indonesia)</button>
+      <button id="hangup" class="hang" type="button" hidden>Hang up</button>
+    </div>
+    <p id="status" role="status" aria-live="polite"></p>
+  </div>
+</header>
+<main class="wrap">
+  <h2>Live reports</h2>
+  <div id="reports" class="grid" aria-live="polite"><p class="empty">Loading reports...</p></div>
+
+  <section class="how" aria-label="How it works">
+    <div><b>1. You call</b>Say what is happening and where. Interrupt any time; the agent stops and listens.</div>
+    <div><b>2. It checks</b>Nearest public traffic camera (Bandung, Yogyakarta, Semarang), BMKG nowcast warnings and current rain.</div>
+    <div><b>3. It reports</b>A structured report with the CCTV frame goes to a responders WhatsApp group and appears here.</div>
+  </section>
+  <footer>Built with Twilio Conversation Relay. Camera frames come from open government CCTV portals; weather warnings from BMKG. Not an emergency service: in danger, call 112.</footer>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@twilio/voice-sdk@2.19.1/dist/twilio.min.js" integrity="sha384-tLJGju79ssnYo3T4aW0kf9wM4NspUp3ITOtupV6W/bBGf6sA38I8gqxqwvWjQCSr" crossorigin="anonymous" defer></script>
+<script>
+const $ = id => document.getElementById(id);
+const CATEGORY = { flood: 'Flood', traffic_jam: 'Traffic jam', road_damage: 'Road damage', fallen_tree: 'Fallen tree', other: 'Other' };
+const fmtTime = iso => new Date(iso).toLocaleString('en-GB', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' WIB';
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null) node.setAttribute(k, v);
+  for (const c of children) if (c != null) node.append(c);
+  return node;
+}
+
+function card(r) {
+  const text = el('div', {},
+    el('div', { class: 'meta' },
+      el('span', { class: `badge ${r.severity}` }, `${CATEGORY[r.category] ?? r.category} · ${r.severity}`),
+      el('span', {}, fmtTime(r.createdAt)),
+      el('span', { class: 'id' }, r.id)),
+    el('div', { class: 'place' }, r.place),
+    el('div', {}, r.summary_en),
+    el('p', { class: 'small', lang: 'id' }, r.summary_id),
+    r.cctv ? el('p', { class: 'small' }, `CCTV ${r.cctv.camera}: ${r.cctv.observation}`) : null,
+    r.rain ? el('p', { class: 'small' }, `Rain now: ${r.rain.now}, ${r.rain.mm_next_3h} mm expected in 3 h`) : null,
+    ...(r.bmkg ?? []).map(w => el('div', { class: 'bmkg' }, `BMKG: ${w.headline}, until ${fmtTime(w.until)}`)),
+    r.located ? el('a', { class: 'small', href: `https://www.openstreetmap.org/?mlat=${r.located.lat}&mlon=${r.located.lon}#map=16/${r.located.lat}/${r.located.lon}`, target: '_blank', rel: 'noopener' }, 'Open map') : null);
+  const img = r.cctv?.frameId ? el('img', { src: `/frames/${r.cctv.frameId}.jpg`, alt: `CCTV frame from ${r.cctv.camera}`, loading: 'lazy', width: 640, height: 360 }) : null;
+  return el('article', { class: `card${img ? ' has-img' : ''}` }, img, text);
+}
+
+let lastIds = '';
+async function load() {
+  try {
+    const data = await (await fetch('/api/reports')).json();
+    if (data.phone) { const a = $('phone'); a.textContent = data.phone; a.href = `tel:${data.phone.replace(/\s/g, '')}`; a.hidden = false; }
+    const ids = data.reports.map(r => r.id).join();
+    if (ids === lastIds) return;
+    lastIds = ids;
+    const box = $('reports');
+    box.replaceChildren(...(data.reports.length ? data.reports.map(card) : [el('p', { class: 'empty' }, 'No reports yet. Call the hotline to file the first one.')]));
+  } catch { /* keep the last list on a network blip */ }
+}
+load();
+setInterval(load, 5000);
+
+let device, activeCall;
+async function browserCall(lang) {
+  const status = $('status');
+  try {
+    status.textContent = 'Connecting...';
+    const res = await fetch('/token');
+    if (!res.ok) throw new Error(res.status === 429 ? 'Too many attempts, try again in a few minutes.' : 'Browser calling is not available right now.');
+    const { token } = await res.json();
+    device?.destroy();
+    device = new Twilio.Device(token, { codecPreferences: ['opus', 'pcmu'] });
+    activeCall = await device.connect({ params: { lang } });
+    toggle(true);
+    activeCall.on('accept', () => { status.textContent = 'Connected. Speak now.'; });
+    activeCall.on('disconnect', () => { status.textContent = 'Call ended.'; toggle(false); load(); });
+    activeCall.on('error', e => { status.textContent = `Call error: ${e.message}`; toggle(false); });
+  } catch (e) {
+    status.textContent = e.message || 'Could not start the call. Allow microphone access and try again.';
+    toggle(false);
+  }
+}
+function toggle(inCall) {
+  $('call-en').disabled = $('call-id').disabled = inCall;
+  $('hangup').hidden = !inCall;
+}
+$('call-en').onclick = () => browserCall('en-US');
+$('call-id').onclick = () => browserCall('id-ID');
+$('hangup').onclick = () => activeCall?.disconnect();
+</script>
+</body>
+</html>

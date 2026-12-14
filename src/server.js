@@ -232,15 +232,5 @@ async function diagnose() {
   }
   const ffmpeg = { path: ffmpegPath, exists: !!ffmpegPath && fs.existsSync(ffmpegPath) };
   const grab = first ? await timed(async () => ({ camera: first.name, bytes: (await grabFrame(first.url))?.length ?? 0 })) : null;
-  const candidates = [env.LLM_MODEL, 'gemini-3-flash-preview', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.5-flash'];
-  const chat = Object.fromEntries(await Promise.all(candidates.map(async model => [model, await timed(async () => {
-    const r = await fetch(`${base}/chat/completions`, {
-      method: 'POST', signal: AbortSignal.timeout(20000),
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.LLM_API_KEY}` },
-      body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Say OK.' }], ...(env.LLM_REASONING_EFFORT && { reasoning_effort: env.LLM_REASONING_EFFORT }) }),
-    });
-    const j = await r.json();
-    return { status: r.status, text: j.choices?.[0]?.message?.content?.slice(0, 30), error: j.error?.message?.slice(0, 160) ?? j[0]?.error?.message?.slice(0, 160) };
-  })])));
-  return { models, cams, ffmpeg, grab, chat };
+  return { models, cams, ffmpeg, grab };
 }
